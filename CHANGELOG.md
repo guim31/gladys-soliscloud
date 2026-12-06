@@ -10,6 +10,8 @@ the notes of the version's GitHub Release.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-06
+
 ### Added
 
 - Solis inverters read through the official SolisCloud Platform API (KeyId and
@@ -28,4 +30,5 @@ the notes of the version's GitHub Release.
   many requests, clock off, SolisCloud unreachable) shown in Gladys.
 - Texts and documentation in English, French, German and Spanish.
 
-[Unreleased]: https://github.com/guim31/gladys-soliscloud/commits/main
+[Unreleased]: https://github.com/guim31/gladys-soliscloud/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/guim31/gladys-soliscloud/releases/tag/v1.0.0
