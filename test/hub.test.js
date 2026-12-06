@@ -7,6 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { OFFLINE_AFTER } from '../src/hub.js';
+import { FAKE_SECRET } from '../tools/fake-soliscloud.mjs';
 import { HYBRID, STRING, createWorld, lastValue } from './helpers/world.js';
 
 const detailCalls = (world) =>
@@ -170,4 +171,38 @@ test('fault, offline and battery triggers fire on a change, never at start', asy
 
   await world.hub.refresh();
   assert.equal(world.fake.sceneEvents.length, 5, 'no repeat');
+});
+
+test('an inverter refused on its own does not stop the others nor disconnect', async (t) => {
+  const world = await createWorld({ created: true });
+  t.after(() => world.stop());
+  // The hybrid, read first, disappears from the account (B0049).
+  world.server.details = world.server.details.filter((d) => d.sn !== HYBRID);
+  world.server.update(STRING, { inverterTemperature: 31.5 });
+  for (let i = 0; i < OFFLINE_AFTER + 1; i += 1) {
+    await world.hub.refresh();
+  }
+  assert.equal(lastValue(world, STRING, 'inverter_temperature'), 31.5);
+  assert.equal(world.fake.connectionStatus.connected, true);
+});
+
+test('a clock off shows its own message', async (t) => {
+  const world = await createWorld({ created: true });
+  t.after(() => world.stop());
+  world.server.now = () => Date.now() + 30 * 60 * 1000;
+  await world.hub.refresh();
+  assert.equal(world.fake.connectionStatus.connected, false);
+  assert.match(world.fake.connectionStatus.message.en, /clock/);
+});
+
+test('a reconfiguration during a cycle leaves a single cycle', async (t) => {
+  const world = await createWorld({ created: true });
+  t.after(() => world.stop());
+  const first = world.hub.refresh();
+  await world.fake.configUpdated({ key_id: world.hub.config.key_id, key_secret: FAKE_SECRET });
+  await first;
+  const second = world.hub.refresh();
+  assert.equal(world.hub.inFlight, second);
+  await second;
+  assert.equal(world.hub.inFlight, null);
 });

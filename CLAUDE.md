@@ -295,3 +295,7 @@ long, et sur un « Sie »/« Ihr… » de politesse en allemand. Le store exige 
   les codes R0000, I0012, B0011 comme « clé refusée » ; le faux serveur répond 403 + R0000.
 - Les déclencheurs ont un champ `inverter` (`source: "devices"`) comparé à l'`external_id` envoyé dans
   l'événement, et des variables `inverter_name` (nom donné dans Gladys) et `serial`.
+- Erreurs : `auth`, `rate`, `clock`, `network`, `timeout`, `server` (HTTP ≠ 200) arrêtent le cycle et
+  comptent pour la déconnexion ; `api` et `format` (code d'erreur sur un seul onduleur, B0049…) ne
+  touchent que cet onduleur : les autres sont lus, l'intégration reste connectée.
+- Les sorties de `read_status` absentes (pas de batterie, pas de compteur) sont omises, jamais 0.

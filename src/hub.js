@@ -31,6 +31,8 @@ export const WIDGET_KEY = 'solar';
 export const OFFLINE_AFTER = 2;
 const HEARTBEAT_MS = 6 * 60 * 60 * 1000;
 const FIRST_CYCLE_MS = 2000;
+// Errors of one inverter only: the cycle goes on with the next one.
+const PER_INVERTER = new Set(['api', 'format']);
 
 export class SolisCloudHub {
   /**
@@ -67,6 +69,8 @@ export class SolisCloudHub {
     this.reportedStatus = null;
     this.lastCycleAt = null;
     this.inFlight = null;
+    this.discovering = null;
+    this.badInverters = new Set(); // serials whose detail fails on their own
   }
 
   get configured() {
@@ -131,6 +135,8 @@ export class SolisCloudHub {
     if (!this.configured) {
       return;
     }
+    this.reportedStatus = null; // Gladys may have lost it: send it again
+
     await this.discover();
     for (const inverter of this.inverters.values()) {
       this.gladys.forgetPublishedStates(this.ids(inverter.sn).device);
@@ -194,7 +200,21 @@ export class SolisCloudHub {
    * Lists the inverters of the account and publishes the followed ones.
    * @returns {Promise<{ ok: boolean, problem?: string }>}
    */
-  async discover() {
+  discover() {
+    // One discovery at a time (the first cycle may start while the one of
+    // #apply still runs).
+    if (!this.discovering) {
+      const run = this.#discover().finally(() => {
+        if (this.discovering === run) {
+          this.discovering = null;
+        }
+      });
+      this.discovering = run;
+    }
+    return this.discovering;
+  }
+
+  async #discover() {
     const client = this.client;
     let records;
     try {
@@ -244,14 +264,19 @@ export class SolisCloudHub {
       return Promise.resolve({ ok: false, problem: 'config' });
     }
     if (!this.inFlight) {
-      this.inFlight = this.#cycle().finally(() => {
-        this.inFlight = null;
+      const run = this.#cycle().finally(() => {
+        // A reconfiguration may have started another cycle meanwhile.
+        if (this.inFlight === run) {
+          this.inFlight = null;
+        }
       });
+      this.inFlight = run;
     }
     return this.inFlight;
   }
 
   async #cycle() {
+    const client = this.client;
     this.lastCycleAt = this.now();
     if (!this.discovered) {
       const result = await this.discover();
@@ -259,13 +284,17 @@ export class SolisCloudHub {
         return result;
       }
     }
+    let last = { ok: true };
     for (const inverter of this.createdInverters()) {
-      const result = await this.#readInverter(inverter);
-      if (!result.ok) {
-        return result; // the next ones would fail the same way (key, quota, network)
+      if (client !== this.client || this.stopped) {
+        return { ok: false, problem: 'format' }; // reconfigured meanwhile
+      }
+      last = await this.#readInverter(inverter);
+      if (!last.ok && !PER_INVERTER.has(last.problem)) {
+        return last; // the next ones would fail the same way (key, quota, network, clock)
       }
     }
-    return { ok: true };
+    return last;
   }
 
   /** Reads one inverter now (an action, a scene, the onPoll fallback). */
@@ -279,13 +308,27 @@ export class SolisCloudHub {
     try {
       detail = await client.inverterDetail(inverter);
     } catch (err) {
-      if (client === this.client && !this.stopped) {
+      const problem = err.kind ?? 'format';
+      if (client !== this.client || this.stopped) {
+        return { ok: false, problem };
+      }
+      if (PER_INVERTER.has(problem)) {
+        // This inverter only (deleted, no permission, odd answer): the others
+        // are still read, and the integration stays connected.
+        if (!this.badInverters.has(inverter.sn)) {
+          this.badInverters.add(inverter.sn);
+          logger.warn(`Inverter ${inverter.sn} not read: ${err.message}`);
+        }
+      } else {
         await this.#failed(err);
       }
-      return { ok: false, problem: err.kind ?? 'format' };
+      return { ok: false, problem };
     }
     if (client !== this.client || this.stopped) {
       return { ok: false, problem: 'format' };
+    }
+    if (this.badInverters.delete(inverter.sn)) {
+      logger.info(`Inverter ${inverter.sn} read again`);
     }
     await this.#succeeded();
     const caps = capabilities(detail);
@@ -327,8 +370,8 @@ export class SolisCloudHub {
       logger.debug(`SolisCloud still not read: ${error?.message ?? problem}`);
     }
     this.lastProblem = problem;
-    if (problem === 'auth') {
-      await this.#setStatus(false, CONNECTION_TEXT.auth, 'auth');
+    if (problem === 'auth' || problem === 'clock') {
+      await this.#setStatus(false, CONNECTION_TEXT[problem], problem);
     } else if (this.failures >= OFFLINE_AFTER) {
       await this.#setStatus(false, CONNECTION_TEXT.unreachable, 'unreachable');
     }

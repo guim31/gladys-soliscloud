@@ -47,7 +47,7 @@ test('read_status: a sentence and the values of the chosen inverter', async (t) 
   const string = await world.fake.sceneAction('read_status', {
     inverter: world.ids(STRING).device,
   });
-  assert.equal(string.data.outputs.battery_level, 0);
+  assert.equal(string.data.outputs.battery_level, undefined, 'no battery, no value');
 });
 
 test('read_status: an unknown inverter or a failing cloud fails', async (t) => {

@@ -122,7 +122,7 @@ test('a silent server is a timeout, a server error and an error code are api err
   await assert.rejects(client(server).inverterList(), (err) => err.kind === 'timeout');
   server.silent = false;
   server.forceStatus = 502;
-  await assert.rejects(client(server).inverterList(), (err) => err.kind === 'api');
+  await assert.rejects(client(server).inverterList(), (err) => err.kind === 'server');
   server.forceStatus = null;
   await assert.rejects(
     client(server).inverterDetail({ id: '9', sn: 'unknown' }),

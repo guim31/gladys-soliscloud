@@ -16,7 +16,9 @@ import { ACTION_TEXT, ActionFailure, allLanguages, problemText, statusSentence }
 
 const FRESH_MS = 60_000;
 
-const round = (value) => (typeof value === 'number' ? Math.round(value * 10) / 10 : 0);
+// A value the inverter does not have (no battery, no meter) is left out: the
+// scene reads it as empty, never as 0.
+const round = (value) => (typeof value === 'number' ? Math.round(value * 10) / 10 : undefined);
 
 export const SCENE_ACTIONS = {
   async read_status(hub, { fields }) {
@@ -40,7 +42,7 @@ export const SCENE_ACTIONS = {
     const reading = hub.readings.get(inverter.sn) ?? null;
     const language = hub.config.language;
     const colon = language === 'fr' ? ' : ' : ': ';
-    return {
+    const outputs = {
       summary: `${hub.displayName(inverter)}${colon}${statusSentence(language, reading)}`,
       online: reading?.state === 'online',
       production: round(reading?.pvPower),
@@ -49,5 +51,6 @@ export const SCENE_ACTIONS = {
       battery_level: round(reading?.batteryLevel),
       production_today: round(reading?.productionToday),
     };
+    return Object.fromEntries(Object.entries(outputs).filter(([, v]) => v !== undefined));
   },
 };

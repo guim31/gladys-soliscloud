@@ -26,7 +26,7 @@ const AUTH_CODES = new Set(['R0000', 'I0012', 'B0011']);
 
 /**
  * A failed call. `kind` is a key of PROBLEM_TEXT: auth, rate, clock, network,
- * timeout, api, format.
+ * timeout, server (HTTP error), api (error code of one call), format.
  */
 export class SolisCloudError extends Error {
   constructor(kind, message, { status, code } = {}) {
@@ -128,7 +128,15 @@ export class SolisCloudClient {
       }
       throw new SolisCloudError('network', `${path}: ${err?.cause?.code ?? err?.message}`);
     }
-    const text = await response.text().catch(() => '');
+    let text;
+    try {
+      text = await response.text();
+    } catch (err) {
+      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+        throw new SolisCloudError('timeout', `${path}: answer cut after ${this.timeoutMs} ms`);
+      }
+      text = '';
+    }
     let json;
     try {
       json = text ? JSON.parse(text) : null;
@@ -152,7 +160,7 @@ export class SolisCloudClient {
       });
     }
     if (status !== 200) {
-      throw new SolisCloudError('api', `${path}: HTTP ${status}`, { status, code });
+      throw new SolisCloudError('server', `${path}: HTTP ${status}`, { status, code });
     }
     if (!json || typeof json !== 'object') {
       throw new SolisCloudError('format', `${path}: the answer is not JSON`, { status });
