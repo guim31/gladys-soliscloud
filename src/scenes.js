@@ -1,41 +1,56 @@
 // -----------------------------------------------------------------------------
-// Scene actions (SDK v0.14+, Gladys 5.1+).
+// Scene action handlers (manifest `scene_actions`, Gladys 5.1+).
 //
-// A scene action is an OPERATION a scene author places in a scene, with
-// parameters and a result: "identify this device", "take a snapshot", "clean
-// these rooms". Each one is declared in the manifest `scene_actions` field
-// (key, label, `fields` in the config_schema grammar, scalar `outputs`) and
-// handled here, keyed by that same `key`; index.js registers every entry with
-// `gladys.onSceneAction(key, ...)`.
+// `read_status` reads one inverter now (or uses a reading younger than
+// FRESH_MS: SolisCloud refreshes every 5 minutes) and gives the following
+// actions of the scene a sentence to send ("Solar 2,340 W, house 1,200 W...")
+// and the main values as numbers. A scene action does not receive the user's
+// language: the sentence is written in the language of the configuration.
+// A failure throws (Gladys stops the scene and logs it).
 //
-// Scene TRIGGERS are the other direction ("this happened"): they are fired by
-// the device that observes the event, see src/devices/motionSensor.js.
-//
-// The rules that matter:
-//   - `fields` arrive RESOLVED: scene variables substituted, defaults applied,
-//     validated by the core; a `"source": "devices"` field is the chosen
-//     device external_id;
-//   - resolve an object of the declared `outputs` (scalars only), readable by
-//     the following actions of the scene, or `undefined` for none. Keys not
-//     declared in the manifest are dropped by the core;
-//   - throwing fails THIS action only: the scene logs it and continues. A
-//     scene action is never a condition: return an output and let the scene
-//     author gate on it;
-//   - never fire a scene event as a consequence of a received action: a scene
-//     bound to that event would loop through the integration.
+// The triggers (fault, offline, battery) are fired by the hub on the
+// readings, never by these actions.
 // -----------------------------------------------------------------------------
 
-import { createLogger } from '@gladysassistant/integration-sdk';
-import { signalDevice } from './devices/index.js';
+import { ACTION_TEXT, ActionFailure, allLanguages, problemText, statusSentence } from './texts.js';
 
-const logger = createLogger({ name: 'scenes' });
+const FRESH_MS = 60_000;
+
+// A value the inverter does not have (no battery, no meter) is left out: the
+// scene reads it as empty, never as 0.
+const round = (value) => (typeof value === 'number' ? Math.round(value * 10) / 10 : undefined);
 
 export const SCENE_ACTIONS = {
-  // The ack is awaited under the action's `timeout_seconds` (15 s in the
-  // manifest), counted from the moment the scene reaches the action.
-  async identify_device(gladys, { fields, config }) {
-    logger.info(`Scene action identify_device <- ${fields.device}`);
-    const signalled = await signalDevice(gladys, fields.device, config);
-    return { signalled };
+  async read_status(hub, { fields }) {
+    if (!hub.configured) {
+      throw new ActionFailure(allLanguages((l) => ACTION_TEXT[l].notConfigured));
+    }
+    const inverter = fields.inverter
+      ? hub.inverterOf(fields.inverter)
+      : (hub.createdInverters()[0] ?? [...hub.inverters.values()][0]);
+    if (!inverter) {
+      throw new ActionFailure(allLanguages((l) => ACTION_TEXT[l].unknownInverter));
+    }
+    if (!hub.isFresh(inverter, FRESH_MS)) {
+      const result = await hub.readOne(inverter);
+      if (!result.ok) {
+        throw new ActionFailure(
+          allLanguages((l) => ACTION_TEXT[l].failed(problemText(l, result.problem))),
+        );
+      }
+    }
+    const reading = hub.readings.get(inverter.sn) ?? null;
+    const language = hub.config.language;
+    const colon = language === 'fr' ? ' : ' : ': ';
+    const outputs = {
+      summary: `${hub.displayName(inverter)}${colon}${statusSentence(language, reading)}`,
+      online: reading?.state === 'online',
+      production: round(reading?.pvPower),
+      house_consumption: round(reading?.loadPower),
+      grid_power: round(reading?.gridPower),
+      battery_level: round(reading?.batteryLevel),
+      production_today: round(reading?.productionToday),
+    };
+    return Object.fromEntries(Object.entries(outputs).filter(([, v]) => v !== undefined));
   },
 };

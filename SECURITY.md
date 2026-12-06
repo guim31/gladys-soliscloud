@@ -30,6 +30,12 @@ Gladys before reporting a problem.
 
 In scope: the code of this repository and the Docker image it publishes.
 
+The integration stores nothing in `/data`. The SolisCloud API key (KeyId and
+secret) lives in the configuration of the integration, kept by Gladys; the
+secret is only used to sign the requests, and is never logged nor sent in
+clear. The container only calls `https://www.soliscloud.com:13333` and
+listens on no port.
+
 Out of scope: Gladys Assistant itself (see its
 [security policy](https://github.com/GladysAssistant/Gladys/security/policy)),
-and the third-party services and devices the integration talks to.
+SolisCloud and the inverters.
