@@ -72,7 +72,8 @@ Request signing and field meanings after
 [soliscloud_api](https://github.com/hultenvp/soliscloud_api) (MIT) and
 [solis-sensor](https://github.com/hultenvp/solis-sensor) (Apache 2.0) by Peter
 van Hulten; the string inverter fixture is a real answer from the soliscloud_api
-test data. Solis logo from Wikimedia Commons. Built from the official
+test data. Cover: the official Solis logo (as published in
+[home-assistant/brands](https://github.com/home-assistant/brands)). Built from the official
 [integration template](https://github.com/GladysAssistant/integration-template-js).
 
 Not affiliated with Solis (Ginlong Technologies). Licensed under the Apache
