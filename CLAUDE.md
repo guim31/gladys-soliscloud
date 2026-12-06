@@ -31,16 +31,22 @@ pushing.
 ## Architecture
 
 ```
-index.js                          SDK wiring only: handlers registered before connect()
-src/devices/index.js              registry of the device blueprints + dispatch helpers
-src/devices/<type>.js             one device type per file (buildDevice, onPoll, onSetValue...)
-src/scenes.js                     scene action handlers (manifest `scene_actions`)
-src/widgets.js                    dashboard widget handlers (manifest `widgets`)
-src/config.js                     DEFAULT_CONFIG (mirrors the manifest defaults) + normalization
-src/weather.js                    example driver (Open-Meteo)
-gladys-assistant-integration.json manifest: name, config_schema, actions, image...
-docs/en.md, docs/fr.md            user documentation, re-hosted by Gladys (mandatory)
-test/                             node --test, against the SDK's fake Gladys (integration-sdk/testing)
+index.js                          SDK wiring only (registerHandlers, connect)
+src/app.js                        every SDK handler: config, scan, poll, device created, actions, scenes, widget
+src/hub.js                        the SolisCloud account: discovery, reading cycle (own timer), states, triggers, status
+src/client.js                     SolisCloud Platform API client: signing, spacing (2 req/s), errors by kind
+src/reading.js                    API records -> inverter description, capabilities, reading (units, signs)
+src/devices.js                    Gladys device of an inverter (keys and names of gladys-solarman), feature values
+src/triggers.js                   scene triggers (inverter_fault, inverter_offline, battery_below)
+src/scenes.js                     scene action read_status
+src/widgets.js                    dashboard widget solar
+src/texts.js                      texts in four languages, ActionFailure
+src/config.js                     DEFAULT_CONFIG (mirrors the manifest defaults) + normalization, filters
+tools/fake-soliscloud.mjs         fake SolisCloud API (checks signature, MD5, date, rate), tests and Docker check
+tools/docker-check.mjs            check run inside the image against the fake API in another container
+gladys-assistant-integration.json manifest
+docs/{en,fr,de,es}.md             user documentation, re-hosted by Gladys
+test/                             node --test, against the SDK's fake Gladys and the fake API
 .github/scripts/release.mjs       release helpers (manifest bump, changelog), tested in test/
 ```
 
@@ -259,3 +265,33 @@ long, et sur un « Sie »/« Ihr… » de politesse en allemand. Le store exige 
 - Docs `en`, `fr`, `de`, `es` avec les mêmes sections.
 - Chauffe, ouverture, sécurité : ne rien rendre pilotable « comme un thermostat » ou par un assistant
   vocal quand une erreur serait dangereuse (leçon d'OctoPrint).
+
+## SolisCloud (cette intégration)
+
+- API officielle SolisCloud Platform V2.0 (`https://www.soliscloud.com:13333`), POST JSON signé :
+  `Content-MD5` = base64(md5(corps exact envoyé)), `Authorization: API <KeyId>:<base64(HMAC-SHA1(secret,
+"POST\n<md5>\n<Content-Type>\n<Date>\n<chemin>"))>`. Le `Content-Type` signé doit être celui envoyé
+  (`application/json`, comme soliscloud_api). `Date` au format RFC 1123 GMT, à 15 min près de l'horloge
+  du serveur (sinon HTTP 408 selon les clients de la communauté).
+- Limite : 2 requêtes/s par clé ; le client espace ses appels de 600 ms et ne réessaie jamais en boucle
+  un 429. Données rafraîchies toutes les 5 min côté SolisCloud : intervalle de lecture en **minutes**,
+  5 au minimum, minuteur du conteneur (`should_poll: false`).
+- Découverte par `/v1/api/inverterList` (100 par page), lecture par `/v1/api/inverterDetail` (un appel
+  par onduleur **ajouté** dans Gladys). `inverterDetailList` existe aussi (lot de 100) : piste si un
+  utilisateur suit beaucoup d'onduleurs.
+- Toujours lire une valeur avec son unité sœur `<champ>Str` (`kW`, `MWh`, `GWh`…) : `eTotal` passe en MWh
+  au-delà de 1000 kWh (fixture réelle : 8.824 MWh). Un index qui baisse (arrondi du MWh) n'est jamais
+  publié.
+- Signes (non documentés par Solis) : `psum` > 0 = injection (lu comme solis-sensor) ; `batteryPower` > 0 =
+  charge, parfois non signé : le signe de `storageBatteryCurrent` prime. Le code les ramène à la
+  convention de gladys-solarman (réseau + = soutirage, batterie + = décharge).
+- Batterie et compteur déduits de `inverterMeterModel` (annexe 3 : 4, 5, 7, 8, 1001, 1002 = stockage ;
+  2, 3, 4, 5, 8, 1002 = compteur), sinon de valeurs non nulles ; une capacité vue une fois reste (pas de
+  fonctionnalité qui va et vient).
+- État : `state` 1 en ligne, 2 hors ligne, 3 alarme ; `stateExceptionFlag` 1 = hors ligne anormal (le
+  déclencheur `inverter_offline` porte `kind` normal/anormal : un onduleur sans batterie se coupe chaque
+  soir).
+- La réponse du vrai serveur à une mauvaise clé n'est pas documentée : le client traite HTTP 401/403 et
+  les codes R0000, I0012, B0011 comme « clé refusée » ; le faux serveur répond 403 + R0000.
+- Les déclencheurs ont un champ `inverter` (`source: "devices"`) comparé à l'`external_id` envoyé dans
+  l'événement, et des variables `inverter_name` (nom donné dans Gladys) et `serial`.

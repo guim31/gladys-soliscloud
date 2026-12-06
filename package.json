@@ -1,8 +1,8 @@
 {
-  "name": "gladys-integration-template-js",
+  "name": "gladys-soliscloud",
   "version": "1.0.0",
   "private": true,
-  "description": "Official starter template to build an external integration for Gladys Assistant with the JavaScript SDK.",
+  "description": "Gladys Assistant integration for Solis inverters, read through the official SolisCloud Platform API.",
   "type": "module",
   "main": "index.js",
   "scripts": {

@@ -1,45 +1,79 @@
 // -----------------------------------------------------------------------------
-// Integration configuration.
-//
-// The configuration is filled in by the user in Gladys, from the `config_schema`
-// declared in `gladys-assistant-integration.json`. The SDK fetches it for you
-// (`gladys.getConfig()`) and notifies you of every change through
-// `gladys.onConfigUpdated()`.
-//
-// This module only provides defaults and normalizes the received object, so the
-// rest of the code never has to deal with `undefined`.
+// Integration configuration: defaults (mirroring the manifest `config_schema`)
+// and normalization, so the rest of the code never deals with strings or
+// `undefined`.
 // -----------------------------------------------------------------------------
 
-// Defaults: they MUST stay consistent with the `default` values declared in the
-// `config_schema` of the manifest.
+export const LANGUAGES = ['en', 'fr', 'de', 'es'];
+
 export const DEFAULT_CONFIG = {
-  latitude: 48.8566, // Paris
-  longitude: 2.3522,
-  unit: 'celsius', // 'celsius' | 'fahrenheit'
-  // Seconds between two reads of the polled sensors. Gladys polls at most once
-  // a minute: slower intervals are applied by skipping polls (see
-  // createPoller in src/devices/index.js).
-  poll_frequency: 300,
-  // Reserved key (NOT in config_schema): because the manifest declares both
-  // 'local' and 'cloud' in its `transports` field, Gladys shows a standard
-  // "Prefer the local connection" toggle and sends the user's choice here.
-  // Read-only for the integration; defaults to true.
-  GLADYS_PREFER_LOCAL: true,
+  key_id: '',
+  key_secret: '',
+  stations: '',
+  inverters: '',
+  poll_interval: 5,
+  language: 'fr',
 };
 
-/**
- * Merge the user config with the defaults.
- * @param {Record<string, unknown>} raw config returned by the SDK
- */
+// Minutes. SolisCloud refreshes its data every 5 minutes: reading faster only
+// reads the same values again.
+export const MIN_POLL_INTERVAL = 5;
+export const MAX_POLL_INTERVAL = 60;
+
+function integer(value, fallback, min, max) {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return fallback;
+  }
+  const number = Number(String(value).trim());
+  if (!Number.isInteger(number)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, number));
+}
+
+/** "Home, 1298491919448631809 ; Barn" -> ['home', '1298491919448631809', 'barn'] */
+export function parseList(value) {
+  return String(value ?? '')
+    .split(/[,;\n]/)
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+}
+
 export function normalizeConfig(raw = {}) {
+  const config = raw ?? {};
   return {
-    ...DEFAULT_CONFIG,
-    ...raw,
-    // Force the types: config may arrive as strings from a form.
-    latitude: Number(raw.latitude ?? DEFAULT_CONFIG.latitude),
-    longitude: Number(raw.longitude ?? DEFAULT_CONFIG.longitude),
-    poll_frequency: Number(raw.poll_frequency ?? DEFAULT_CONFIG.poll_frequency),
-    // The preference is a boolean; anything but an explicit false means true.
-    GLADYS_PREFER_LOCAL: raw.GLADYS_PREFER_LOCAL !== false,
+    key_id: String(config.key_id ?? '').trim(),
+    key_secret: String(config.key_secret ?? '').trim(),
+    stations: parseList(config.stations),
+    inverters: parseList(config.inverters),
+    poll_interval: integer(
+      config.poll_interval,
+      DEFAULT_CONFIG.poll_interval,
+      MIN_POLL_INTERVAL,
+      MAX_POLL_INTERVAL,
+    ),
+    language: LANGUAGES.includes(config.language) ? config.language : DEFAULT_CONFIG.language,
   };
+}
+
+/** What is missing to call the API, or null. */
+export function configProblem(config) {
+  if (!config.key_id) {
+    return 'key_id';
+  }
+  if (!config.key_secret) {
+    return 'key_secret';
+  }
+  return null;
+}
+
+/** Whether an inverter of the list is followed, per the configuration filters. */
+export function isFollowed(config, inverter) {
+  const stationOk =
+    config.stations.length === 0 ||
+    config.stations.includes(inverter.stationId.toLowerCase()) ||
+    config.stations.includes(inverter.stationName.toLowerCase());
+  const inverterOk =
+    config.inverters.length === 0 || config.inverters.includes(inverter.sn.toLowerCase());
+  return stationOk && inverterOk;
 }
